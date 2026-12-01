@@ -7,7 +7,22 @@ const callFor=(event,contact={locationId:setupCalendar.locationId,email})=>async
 test('a setup booking must be a future 15-minute appointment for this host, calendar, location and email',async()=>{
  const event=bookingEvent(),calls=[];
  const result=await verifySetupBooking({appointmentId:testAppointmentId,email},{env,call:async(url,options)=>{calls.push({url,options});return callFor(event)(url);}});
- assert.equal(result.appointmentId,testAppointmentId);assert.equal(result.startTime,event.startTime);assert.equal(calls.length,2);for(const {url,options} of calls){assert.match(url,/^https:\/\/services\.leadconnectorhq\.com\//);assert.equal(options.headers.Version,'v3');assert.equal(options.redirect,'error');assert.equal(options.method,undefined);}assert.ok(!JSON.stringify(result).includes(email));assert.ok(!JSON.stringify(result).includes('test-only-value'));
+ assert.equal(result.appointmentId,testAppointmentId);assert.equal(result.startTime,event.startTime);assert.equal(calls.length,2);for(const {url,options} of calls){assert.match(url,/^https:\/\/services\.leadconnectorhq\.com\//);assert.equal(options.headers.Version,'v3');assert.equal(options.redirect,'manual');assert.equal(options.method,undefined);}assert.ok(!JSON.stringify(result).includes(email));assert.ok(!JSON.stringify(result).includes('test-only-value'));
+});
+
+test('hosted booking uses the Workers fetch context and never follows provider redirects',async t=>{
+ let calls=0;
+ t.mock.method(globalThis,'fetch',async function(url,options){
+  assert.equal(this,globalThis);assert.equal(options.redirect,'manual');calls++;
+  return callFor(bookingEvent())(url);
+ });
+ assert.equal((await verifySetupBooking({appointmentId:testAppointmentId,email},{env})).appointmentId,testAppointmentId);
+ assert.equal(calls,2);
+ for(const status of [301,302,307,308]){
+  let redirectCalls=0;
+  await assert.rejects(verifySetupBooking({appointmentId:testAppointmentId,email},{env,call:async()=>{redirectCalls++;return new Response(null,{status,headers:{Location:'https://untrusted.example'}});}}),error=>error.status===503);
+  assert.equal(redirectCalls,1);
+ }
 });
 test('cancelled, stale, deleted, other-host, other-company and wrong-duration bookings cannot unlock submission',async()=>{
  for(const extra of [{appointmentStatus:'cancelled'},{appointmentStatus:'invalid'},{deleted:true},{calendarId:'OTHER_CALENDAR'},{locationId:'OTHER_LOCATION'},{assignedUserId:'OTHER_HOST'},{startTime:'2020-01-01T10:00:00Z',endTime:'2020-01-01T10:15:00Z'},{endTime:'2099-01-01T10:00:00Z'},{startTime:'2027-01-01 10:00:00'}])await assert.rejects(verifySetupBooking({appointmentId:testAppointmentId,email},{env,call:callFor(bookingEvent(extra))}));
