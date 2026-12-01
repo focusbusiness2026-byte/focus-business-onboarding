@@ -4,6 +4,7 @@ import { fetchAppsScriptJson } from "@/lib/apps-script-fetch";
 import {verifySetupBooking,SetupBookingError} from "@/lib/setup-booking.mjs";
 import {initialAccessDelivery,MagicLinkDeliveryUnconfirmedError} from "@/lib/initial-access-delivery.mjs";
 import {activeLeadFormPayload,leadFormSubmissionIssues} from '@/lib/lead-form-options.mjs';
+import {existingSheetPayload} from '@/lib/existing-sheet-payload.mjs';
 
 type SheetsWriteResponse = {
   ok?: boolean;
@@ -78,7 +79,7 @@ async function saveToGoogleSheets(payload: Record<string, unknown>) {
     const { response, payload: result } = await fetchAppsScriptJson<SheetsWriteResponse>(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, _focusToken: token }),
+      body: JSON.stringify({ ...existingSheetPayload(payload), _focusToken: token }),
     });
     if (result.code === "identity_review") {
       throw new SubmissionNeedsReviewError("Esta empresa ya tiene una ficha. Para corregir datos o cambiar el correo de acceso, contacta con soporte; no se ha modificado la ficha anterior.");

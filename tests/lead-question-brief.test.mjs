@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {createAssistantService} from '../scripts/assistant-service.mjs';
 import {generateLeadQuestions} from '../scripts/context-help.mjs';
 import {publicAssistantPreview} from '../scripts/public-assistant-preview.mjs';
 import {checkedLeadQuestions,leadQuestionIssues,requiredLeadFields} from '../lib/lead-question-rules.mjs';
@@ -8,6 +10,20 @@ import {customerConnections} from '../lib/onboarding-customer.mjs';
 import {hasLeadBrief,leadFormPrepared} from '../lib/lead-form-options.mjs';
 const service={question:'¿Qué servicio necesitas?',type:'Selección única',options:['Vídeo','Animación','Otro'],required:false};
 const explanation={question:'Describe brevemente el proyecto que quieres realizar',type:'Respuesta corta',options:[],required:false};
+
+test('the hosted assistant rejects an empty brief before generation or consuming its request allowance',async t=>{
+ let calls=0;
+ const token='test-only-'.repeat(5),server=createAssistantService({env:{ASSISTANT_SERVICE_TOKEN:token},questions:async()=>{calls++;return {ok:true,questions:[service]};}});
+ server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>{server.closeAllConnections();server.close();});
+ const url=`http://127.0.0.1:${server.address().port}/api/onboarding/assistant`;
+ for(let i=0;i<32;i++){
+  const response=await fetch(url,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({action:'lead_questions',brief:' \n '})});
+  assert.equal(response.status,400);
+ }
+ assert.equal(calls,0);
+ const valid=await fetch(url,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({action:'lead_questions',brief:'Quiero conocer el servicio'})});
+ assert.equal(valid.status,200);assert.equal(calls,1);
+});
 
 test('no text means no provider call, including variants and translation',async()=>{
  let calls=0;

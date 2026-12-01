@@ -86,11 +86,18 @@ test("the existing downstream profile preserves generated lead questions and the
   payload.leadQuestionConfig = JSON.stringify([{ id:"1", question:"¿Qué servicio necesitas?", type:"Selección única", options:["Vídeo","Otro"],required:false }]);
   payload.servicePrices=JSON.stringify([{service:"Vídeo",amount:"1500",currency:"EUR",basis:"Por proyecto"}]);
   payload.additionalLanguages=["Inglés"];
-  t.after(() => { delete process.env.VIRAL_RADAR_SYNC_URL; delete process.env.VIRAL_RADAR_SYNC_TOKEN; delete payload.leadQuestionConfig; delete payload.leadQuestionBrief;delete payload.leadQuestionSourceText; delete payload.servicePrices; delete payload.additionalLanguages; });
-  let received;
+  payload.exceptions="Excluir competidores";payload.adCampaignHistory="Anteriormente Meta Ads";
+  t.after(() => { delete process.env.VIRAL_RADAR_SYNC_URL; delete process.env.VIRAL_RADAR_SYNC_TOKEN; delete payload.leadQuestionConfig; delete payload.leadQuestionBrief;delete payload.leadQuestionSourceText; delete payload.servicePrices; delete payload.additionalLanguages; delete payload.exceptions; delete payload.adCampaignHistory; });
+  let received,verifiedStart;
   t.mock.method(globalThis,"fetch",async(input,init) => {
-    const booking=mockBookingResponse(input,payload.contactEmail);if(booking)return booking;
-    if(String(input)===process.env.GOOGLE_SHEETS_WEBHOOK_URL) return Response.json({ok:true,saved:true,id:"ONB-12345678",row:2,accessReady:false});
+    const booking=mockBookingResponse(input,payload.contactEmail);if(booking){const result=await booking.clone().json();if(result.event)verifiedStart=result.event.startTime;return booking;}
+    if(String(input)===process.env.GOOGLE_SHEETS_WEBHOOK_URL){
+      const sheetPayload=JSON.parse(init.body);
+      for(const value of [payload.exceptions,payload.adCampaignHistory,payload.leadQuestionBrief,testAppointmentId])assert.ok(sheetPayload.exceptions.includes(value));
+      assert.equal(sheetPayload.setupAppointmentStart,verifiedStart);
+      assert.ok(sheetPayload.exceptions.includes(verifiedStart));
+      return Response.json({ok:true,saved:true,id:"ONB-12345678",row:2,accessReady:false});
+    }
     assert.equal(String(input),process.env.VIRAL_RADAR_SYNC_URL);
     received=JSON.parse(init.body);
     return Response.json({ok:true});

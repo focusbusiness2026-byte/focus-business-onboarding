@@ -38,6 +38,7 @@ export function createAssistantService({env=process.env,analyze=analyzeWebsite,h
       let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>60000)throw new ReviewError("La solicitud es demasiado grande.",413);}
       let input={};try{if(body)input=JSON.parse(body);}catch{throw new ReviewError("La solicitud no es válida.");}
       if(!input||typeof input!=="object"||Array.isArray(input))throw new ReviewError("La solicitud no es válida.");
+      if(input.action==="lead_questions"&&!String(input.brief||'').trim())throw new ReviewError('Primero escribe qué quieres saber de tus contactos.',400);
       const time=now();for(const [id,item] of usage)if(time-item.start>=3600000)usage.delete(id);
       const client=String(req.headers["x-assistant-client"]||"unknown").slice(0,128);
       const cost=input.action?1:3*(Array.isArray(input.links)?normalizeSourceLinks(input.links).length:1);
