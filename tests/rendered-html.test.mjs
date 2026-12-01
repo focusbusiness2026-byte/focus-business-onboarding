@@ -26,12 +26,19 @@ test("renders the public Focus Business onboarding form", async () => {
   assert.equal(response.status, 200);
   const html = await response.text();
   assert.match(html, /<title>Focus Business \| Onboarding de productoras<\/title>/i);
-  assert.match(html, /Nombre comercial/);
-  assert.match(html, /Color corporativo primario/);
-  assert.match(html, /Color corporativo secundario/);
-  assert.match(html, /Abrir ayuda del paso 1/);
+  assert.match(html, /Configura tu empresa/);
+  assert.match(html, /Completar automáticamente/);
+  assert.match(html, /Completar manualmente/);
+  assert.match(html, /No necesitas web ni redes sociales/);
+  assert.equal((html.match(/class="inline-source /g)||[]).length,1);
+  assert.doesNotMatch(html, /onboarding-checklist|step-number|Configurar los seis pasos|onboarding-dock/);
+  assert.doesNotMatch(html, /<dialog|class="sidebar"/);
   assert.doesNotMatch(html, /Enlace al logo|Tono de marca/);
   assert.doesNotMatch(html, /Stripe|Zoom|Slack|WordPress|Shopify|Notion/);
+});
+
+test('the example confirmation is unavailable in a production build',async()=>{
+ const response=await render('/revision-confirmacion');assert.equal(response.status,404);
 });
 
 test("defines detailed prospecting and safe subaccount preparation fields", async () => {
@@ -49,20 +56,17 @@ test("defines detailed prospecting and safe subaccount preparation fields", asyn
   assert.match(page, /field="mainService".*otherField="mainServiceOther"/);
   assert.match(page, /Otros servicios que también quieres impulsar \(opcional\)/);
   assert.match(page, /Puedes seleccionar un máximo de 3 sectores prioritarios/);
-  assert.match(page, /Preguntas que quieres hacer a tus leads o prospectos/);
-  assert.match(page, /Objetivo y público de la campaña/);
-  assert.match(page, /Landing page, contenido y VSL/);
+  assert.match(page, /CustomerQuestionsReview values=\{data\}/);
+  assert.doesNotMatch(page, /Objetivo y público de la campaña|Landing page, contenido y VSL/);
+  assert.doesNotMatch(page, /<(?:Select|TextArea|Multi) field="(?:campaignObjective|campaignConversion|campaignDestination|campaignAudience|landing\w+|objectives|channels|responseTime|assignment|salesCycle|qualification)"/);
   assert.match(page, /Tercer color corporativo/);
-  assert.match(page, /Coste adicional/);
-  assert.match(page, /Integración oficial de WhatsApp Business/);
-  assert.match(page, /Llamadas desde GoHighLevel/);
-  assert.match(page, /Buscar un dominio nuevo/);
-  assert.match(page, /MÁS COMPLEJA/);
-  assert.match(page, /DomainSearch/);
+  assert.match(page, /ConnectionChoices/);
+  assert.doesNotMatch(page, /Quiero usar un dominio personalizado|DomainSearch|<Select field="pronoun"/);
+  assert.match(page, /EmailSendingInfo/);
   assert.doesNotMatch(page, /Campos informativos opcionales/);
-  assert.match(page, /mediante OAuth cuando el proveedor lo permita/);
-  assert.match(page, /Accesos opcionales para configurar Meta/);
-  assert.match(page, /No compartas contraseñas/);
+  assert.match(page, /SetupMeetingInfo/);
+  assert.doesNotMatch(page, /<Select field="metaBusinessAccess"/);
+  assert.match(page, /No solicites contraseñas/);
   assert.match(page, /no son credenciales/);
   assert.match(page, /recomendado para personalizar/i);
   assert.match(mapping, /Preparación prospección/);
@@ -88,7 +92,7 @@ test("keeps optional choices clear and removes newsletter", async () => {
   assert.match(source, /"Moda"/);
   assert.match(source, /Sectores prioritarios \(selecciona hasta 3 o escribe otro\)/);
   assert.match(source, /Otro sector prioritario \(por ejemplo: moda, deporte o turismo\)/);
-  assert.match(source, /¿Quién recibe cada contacto\?/);
+  assert.doesNotMatch(source, /¿Quién recibe cada contacto\?/);
   assert.doesNotMatch(source, /Newsletter|Enlace al logo \(opcional\)|label="Tono de marca"/);
 });
 
@@ -106,10 +110,12 @@ test("supports searchable typography, dependent regions and configurable lead qu
   assert.match(source, /regionsByCountry/);
   assert.match(source, /"Portugal": \["Norte", "Centro"/);
   assert.match(source, /key === "targetCountries"/);
-  assert.match(source, /Selección múltiple/);
-  assert.match(source, /Añade al menos dos opciones, una por línea/);
-  assert.match(source, /document\.documentElement\.scrollTop = 0/);
-  assert.match(source, /window\.scrollTo\(\{ top: 0, left: 0, behavior: "auto" \}\)/);
+  const editor=await readFile(new URL('../app/components/LeadQuestionsEditor.tsx',import.meta.url),'utf8');
+  const questionsUi=await readFile(new URL('../app/components/CustomerQuestionsReview.tsx',import.meta.url),'utf8');
+  assert.match(editor, /Selección múltiple/);
+  assert.match(questionsUi, /Tus preguntas y respuestas/);
+  assert.match(source, /onboarding-step-\$\{next\}/);
+  assert.match(source, /scrollIntoView/);
   assert.match(mapping, /allLeadQuestions\(data\)/);
   assert.match(appsScript, /allLeadQuestions\(data\)/);
 });
@@ -121,9 +127,11 @@ test("provides expanded official-platform setup guides", async () => {
   const ads = await readFile(new URL("../app/guias/ads-manager/page.tsx", import.meta.url), "utf8");
   const phone = await readFile(new URL("../app/guias/telefonia/page.tsx", import.meta.url), "utf8");
   const whatsapp = await readFile(new URL("../app/guias/whatsapp/page.tsx", import.meta.url), "utf8");
-  assert.match(page, /Ver guía completa de WhatsApp Business/);
+  assert.doesNotMatch(page, /Ver guía completa de WhatsApp Business/);
   assert.match(page, /Puedes empezar por la web y revisar la configuración propuesta/);
-  assert.match(page, /Por qué no recomendamos esta opción/);
+  const emailNote=await readFile(new URL('../app/components/EmailSendingInfo.tsx',import.meta.url),'utf8');
+  assert.match(emailNote,/dínoslo en la llamada/);
+  assert.doesNotMatch(page,/DomainSearch|<Select field="pronoun"/);
   for (const guide of [meta, facebook, ads, phone, whatsapp]) {
     assert.ok((guide.match(/title:/g) || []).length >= 8);
   }
@@ -298,8 +306,8 @@ test("accepts optional informational fields but requires final authorizations", 
       onboarding: { companyName: "Demo", contactEmail: "persona@example.test", accuracy: true, terms: true, ghlPreparationAuthorization: true },
     }),
   }));
-  assert.equal(authorizedMinimal.status, 502);
-  assert.match((await authorizedMinimal.json()).error, /No se pudo completar el envío/);
+  assert.equal(authorizedMinimal.status, 409);
+  assert.match((await authorizedMinimal.json()).error, /Reserva la llamada/);
 
   const route = await readFile(new URL("../app/api/onboarding/route.ts", import.meta.url), "utf8");
   assert.match(route, /containsSecretLikeValue/);
@@ -331,8 +339,8 @@ test("accepts the complete six-step shape up to the disabled Sheets boundary", a
   const response = await requestApp(new Request("http://localhost/api/onboarding", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ onboarding: payload }),
   }));
-  assert.equal(response.status, 502);
-  assert.match((await response.json()).error, /No se pudo completar el envío/);
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /Reserva la llamada/);
 
   payload.sectors = ["Tecnología", "Salud", "Industria", "Educación"];
   const sectorLimitResponse = await requestApp(new Request("http://localhost/api/onboarding", {
@@ -353,8 +361,8 @@ test("accepts the complete six-step shape up to the disabled Sheets boundary", a
 test("keeps the mobile navigation and long choices inside the viewport", async () => {
   const page = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
   const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
-  assert.match(page, /Herramientas que usan actualmente/);
-  assert.match(page, /Herramientas que quieren conectar/);
+  assert.doesNotMatch(page, /<Multi field="toolsInUse"/);
+  assert.match(page, /ConnectionChoices/);
   assert.doesNotMatch(page, /Herramientas que ya utilizáis|Herramientas que queréis conectar/);
   assert.match(css, /flex-basis:min\(78vw,280px\)/);
   assert.match(css, /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);

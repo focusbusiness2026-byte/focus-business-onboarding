@@ -47,13 +47,13 @@ test("read-only prospecting context cannot claim it prepared an editable change"
   const result=await answerContextHelp({scope:"prospection",message:"Cambia la ciudad objetivo a Barcelona",context:{editableFields:{}}},provider({answer:"He preparado el cambio.",updates:[]}));
   assert.deepEqual(result.updates,[]);assert.match(result.answer,/no he preparado ningún cambio/);assert.match(result.answer,/Filtros avanzados/);
 });
-test("translation preserves optional questions and translates existing options",async()=>{
+test("translation keeps the existing options and makes every question compulsory",async()=>{
   const original=[{question:"Servicio",options:["Vídeo","Otro"],required:false}];
-  const result=await generateLeadQuestions({count:1,translate:true,language:"Inglés",questions:original},provider({questions:[{question:"Service?",type:"Selección única",options:["Video","Other"],required:true}]}));
-  assert.equal(result.questions.length,1);assert.equal(result.questions[0].required,false);assert.deepEqual(result.questions[0].options,["Video","Other"]);
+  const result=await generateLeadQuestions({brief:"Quiero conocer el servicio",count:1,translate:true,language:"Inglés",questions:original},provider({questions:[{question:"Service?",type:"Selección única",options:["Video","Other"],required:true}]}));
+  assert.equal(result.questions.length,1);assert.equal(result.questions[0].required,true);assert.deepEqual(result.questions[0].options,["Video","Other"]);
 });
 test("missing provider questions preserve the old form instead of returning partial replacements",async()=>{
-  await assert.rejects(generateLeadQuestions({count:8},provider({questions:[]})),/Conservamos las anteriores/);
+  await assert.rejects(generateLeadQuestions({brief:"Quiero conocer el servicio",count:8},provider({questions:[]})),/Conservamos las anteriores/);
 });
 test("logo extraction excludes portfolio brands and cached downloads reject path traversal",async()=>{
   const page=extractPage({url:"https://example.com/",body:'<header><img alt="Company logo" src="/official.png"></header><section><img alt="Client brand logo" src="/client.png"></section>'});
@@ -63,5 +63,5 @@ test("logo extraction excludes portfolio brands and cached downloads reject path
 });
 
  test("translation that adds options is rejected without replacing the current form",async()=>{
-  await assert.rejects(generateLeadQuestions({count:1,translate:true,questions:[{question:"Servicio",type:"Selección única",options:["Vídeo","Otro"]}]},provider({questions:[{question:"Service",type:"Selección única",options:["Video","Other","Extra"],required:true}]})),/alteró las opciones/);
+  await assert.rejects(generateLeadQuestions({brief:"Quiero conocer el servicio",count:1,translate:true,questions:[{question:"Servicio",type:"Selección única",options:["Vídeo","Otro"]}]},provider({questions:[{question:"Service",type:"Selección única",options:["Video","Other","Extra"],required:true}]})),/alteró las opciones/);
 });

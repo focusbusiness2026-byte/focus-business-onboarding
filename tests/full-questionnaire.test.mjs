@@ -3,11 +3,13 @@ import test from "node:test";
 import {readFile} from "node:fs/promises";
 import {auditOnboardingFields} from "../scripts/audit-onboarding-fields.mjs";
 import {questionnaire,completeQuestionnaire,reviewCoveredFields,manualConfirmations,questionnairePatch,matchesCondition,questionnaireCoverage,seedQuestionnaireAnswers} from "../lib/onboarding-questionnaire.mjs";
+import {manualCustomerFields,retiredCustomerFields} from "../lib/onboarding-customer.mjs";
 
 test("every original onboarding control is covered by review, questionnaire or manual confirmations",async()=>{
   const controls=await auditOnboardingFields();
-  const fields=new Set([...reviewCoveredFields,...manualConfirmations,...questionnaire.flatMap(q=>[q.field,q.otherField].filter(Boolean))]);
-  assert.ok(controls.length>=100);
+  const fields=new Set([...manualCustomerFields,...reviewCoveredFields,...manualConfirmations,...questionnaire.flatMap(q=>[q.field,q.otherField].filter(Boolean))]);
+  assert.ok(controls.some(control=>control.field==='mainService'));
+  assert.deepEqual(controls.filter(control=>retiredCustomerFields.includes(control.field)).map(control=>control.field),[]);
   assert.deepEqual(controls.filter(control=>!fields.has(control.field)).map(control=>control.field),[]);
   assert.equal(new Set(questionnaire.map(q=>q.field)).size,questionnaire.length);
   assert.equal(new Set(questionnaire.map(q=>q.section)).size,6);
@@ -51,7 +53,8 @@ test("removed legal identity and team-size fields are never reintroduced by AI",
 });
 test("final confirmations stay in the original step and remain human choices",async()=>{
   const page=await readFile(new URL("../app/page.tsx",import.meta.url),"utf8");
-  assert.match(page,/goToStep\(patch\.assistantQuestionnaireVersion \? 5 : 0\)/);
+  assert.match(page,/goToStep\(0\)/);
+  assert.match(page,/accuracy:false,terms:false,ghlPreparationAuthorization:false/);
   for(const field of manualConfirmations)assert.match(page,new RegExp(`setValue\\("${field}", e.target.checked\\)`));
 });
 

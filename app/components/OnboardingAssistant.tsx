@@ -1,127 +1,109 @@
 "use client";
-/* eslint-disable @next/next/no-img-element */
-import { useCallback,useEffect, useRef, useState } from "react";
-import ConfigurationReview from "./ConfigurationReview";
-import LeadQuestionsEditor, { type LeadQuestion } from "./LeadQuestionsEditor";
-import ContextHelp, { type HelpUpdate } from "./ContextHelp";
-import FullQuestionnaire, {type PendingOption} from "./FullQuestionnaire";
-import SixStepPlan, {type StepPlan} from "./SixStepPlan";
-import {stepPlanAnswers} from "../../lib/onboarding-plan.mjs";
-import {completeQuestionnaire,questionnaireCoverage,matchesCondition,hasQuestionAnswer,questionnairePatch,questionnaireVersion,seedQuestionnaireAnswers} from "../../lib/onboarding-questionnaire.mjs";
-import {customerPatch,customerError,customerQuestionLanguage} from "../../lib/customer-journey.mjs";
-import { normalizeReviewValues, normalizePatch, reviewGroups, jsonList } from "../../lib/assistant-config";
-
-type FormState = Record<string, string | string[] | boolean>;
-type Field = { key: string; label: string; value: string; status: "found" | "suggested"; evidence: string; sourceUrl: string };
-type Question = { field: string; question: string; type: "single" | "multi" | "text"; options: string[] };
-type Analysis = { website: string; summary: string; fields: Field[]; questions: Question[]; stepPlans?:StepPlan[];pendingOptions?:PendingOption[];pendingOptionsContext?:string;leadQuestions: LeadQuestion[]; logo?: { url: string; note: string }; priceEntries?: unknown[]; warnings: string[]; sources: string[]; model: string; usage: { inputTokens: number; outputTokens: number } };
-type Saved = { analysis: Analysis; values: Record<string, string>; answers: Record<string, string | string[]>; notes: string; approved?: string[] };
-const storageKey = (website: string) => `focus-assistant-v1:${new URL(website).host}${new URL(website).pathname.replace(/\/$/, "")}`;
-const readSaved = (key: string): Saved | null => { try { const value = JSON.parse(localStorage.getItem(key) || "null"); return value?.analysis?.fields && value?.analysis?.questions ? value : null; } catch { return null; } };
-const save = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Review remains usable without browser storage. */ } };
-
-export default function OnboardingAssistant({ onApply, onManual, currentData, onHelpPatch }: { onApply: (patch: FormState) => void; onManual: () => void; currentData: FormState; onHelpPatch: (patch: FormState) => void }) {
-  const [open, setOpen] = useState(false);
-  const [helpOpen,setHelpOpen]=useState(false);
-  const [approved,setApproved]=useState<string[]>([]);
-  const [stage, setStage] = useState<"url" | "loading" | "review" | "questions" | "finish">("url");
-  const [website, setWebsite] = useState("");
-  const [analysis, setAnalysis] = useState<Analysis | null>(null);
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
-  const [answersBeforeProposal,setAnswersBeforeProposal]=useState<Record<string,string|string[]>|null>(null);
-  const [notes, setNotes] = useState("");
-  const [error, setError] = useState("");
-  const [questionIndex, setQuestionIndex] = useState(0);
-  const [advancedQuestions,setAdvancedQuestions]=useState(false);
-  const [history, setHistory] = useState<string[]>([]);
-  const [applied, setApplied] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null);
-  const title = useRef<HTMLHeadingElement>(null);
-  const receivePendingOptions=useCallback((options:PendingOption[],contextKey:string)=>setAnalysis(previous=>previous&&JSON.parse(contextKey).website===previous.website?{...previous,pendingOptionsContext:contextKey,pendingOptions:[...(previous.pendingOptionsContext===contextKey?previous.pendingOptions||[]:[]).filter(item=>!options.some(option=>option.field===item.field)),...options]}:previous),[]);
-  useEffect(() => {
-    const timer = window.setTimeout(() => { try { const previous = JSON.parse(localStorage.getItem("focus-assistant-history") || "[]"); if (Array.isArray(previous)) setHistory(previous.filter(v => typeof v === "string").slice(0, 8)); } catch { /* Empty history. */ } }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
-  useEffect(() => { if (open) { dialog.current?.showModal(); title.current?.focus(); } else dialog.current?.close(); }, [open]);
-  useEffect(() => { if (open) title.current?.focus(); }, [stage, questionIndex, open]);
-  useEffect(() => { if (analysis) save(storageKey(analysis.website), { analysis, values, answers, notes, approved }); }, [analysis, values, answers, notes, approved]);
-
-  function restore(url: string) {
-    try {
-      const saved = readSaved(storageKey(url));
-      if (!saved) return false;
-      setAnalysis(saved.analysis); setValues(normalizeReviewValues({...saved.values,websiteLanguage:saved.analysis.fields.find(field=>field.key==="primaryLanguage")?.value||saved.values.websiteLanguage||""})); setApproved(saved.approved || []); setAnswers({...stepPlanAnswers(saved.analysis.stepPlans||[]),...seedQuestionnaireAnswers(currentData,saved.analysis.website,saved.answers)}); setNotes(saved.notes); setWebsite(saved.analysis.website); setError(""); setQuestionIndex(0); setStage("review");
-      void fetch(`/api/onboarding/assistant/logo?website=${encodeURIComponent(url)}`).then(response=>response.json() as Promise<{logo?:{url:string;note:string}}>).then(result=>{const logo=result.logo;if(logo){setAnalysis(a=>a?.website===saved.analysis.website?{...a,logo}:a);setValues(previous=>previous.website===saved.analysis.website?({...previous,logoUrl:!previous.logoUrl || previous.logoUrl.startsWith("/api/onboarding/assets/")?logo.url:previous.logoUrl}):previous);}}).catch(()=>{});
-      return true;
-    } catch { return false; }
+import {useEffect,useRef,useState} from "react";
+import {readAssistantResponse} from '../../lib/assistant-progress.mjs';
+import ContextHelp,{type HelpUpdate} from "./ContextHelp";
+import {configureOnboarding} from "../../lib/configure-onboarding.mjs";
+import {normalizeSourceLinks,maxSourceLinks,sourceEntryFeedback} from "../../lib/onboarding-sources.mjs";
+import {jsonList} from "../../lib/assistant-config";
+import {customerError} from "../../lib/customer-journey.mjs";
+import {retiredCustomerFields} from "../../lib/onboarding-customer.mjs";
+type Values=Record<string,string|string[]|boolean>;
+type LinkNote={kind:string;message:string;url?:string};
+type SourceReport={url:string;status:string};
+type ProgressEvent={type:string;message?:string;section?:number;answers?:{label:string;value:string;suggested?:boolean}[]};
+const sectionNames=["Empresa","Oferta","Captación","Equipo","Herramientas","Revisión"];
+export default function OnboardingAssistant({onApply,onManual,onWeb,onBusy,onHelpPatch,currentData,manual,reviewing,onReview}:{onApply:(patch:Values)=>void;onManual:()=>void;onWeb:()=>void;onBusy:(busy:boolean)=>void;onHelpPatch:(patch:Values)=>void;currentData:Values;manual:boolean;reviewing:boolean;onReview:()=>void}){
+  const [enteredLinks,setEnteredLinks]=useState<string[]|null>(null),[phase,setPhase]=useState<"idle"|"sources"|"steps">("idle"),[error,setError]=useState(""),[message,setMessage]=useState("");
+  const [helpOpen,setHelpOpen]=useState(false),[completed,setCompleted]=useState<number[]>([]),[linkNotes,setLinkNotes]=useState<Record<number,LinkNote>>({});
+  const [entryMode,setEntryMode]=useState<"choice"|"automatic">("choice");
+  const [progressMessage,setProgressMessage]=useState(''),[previews,setPreviews]=useState<Record<number,NonNullable<ProgressEvent['answers']>>>({}),[elapsed,setElapsed]=useState(0);
+  const controller=useRef<AbortController|null>(null),sourceInput=useRef<HTMLInputElement>(null);
+  const savedLinks=jsonList<string>(currentData.assistantSourceLinks).filter(value=>typeof value==="string");
+  const links=enteredLinks??(savedLinks.length?savedLinks:[String(currentData.website||"")]);
+  const reports=jsonList<SourceReport>(currentData.assistantSourceReports);
+  let prepared=false;try{prepared=Boolean(currentData.assistantPreparedSections)&&currentData.assistantPreparedLinks===JSON.stringify(normalizeSourceLinks(links));}catch{ /* Incomplete typing is explained beside the field. */ }
+  const canResume=prepared&&enteredLinks===null;
+  const working=phase!=="idle",done=working?completed:prepared?[0,1,2,3,4,5]:[];
+  const activeSection=working?done.length:null;
+  useEffect(()=>{if(!working)return;const start=Date.now(),timer=window.setInterval(()=>setElapsed(Math.floor((Date.now()-start)/1000)),1000);return()=>window.clearInterval(timer);},[working]);
+  useEffect(()=>()=>controller.current?.abort(),[]);
+  function changeLinks(next:string[]){setEnteredLinks(next);setError("");setMessage("");setLinkNotes({});onHelpPatch({assistantSourceLinks:JSON.stringify(next.map(link=>{try{return normalizeSourceLinks([link])[0];}catch{return "";}}))});}
+  function chooseManual(){controller.current?.abort();setPhase("idle");onBusy(false);setError("");onManual();}
+  function chooseWeb(){setEnteredLinks(null);onWeb();window.requestAnimationFrame(()=>{sourceInput.current?.scrollIntoView({behavior:"smooth",block:"center"});sourceInput.current?.focus({preventScroll:true});});}
+  async function analyze(){
+    if(phase!=="idle")return;
+    const feedback=links.map(sourceEntryFeedback),notes:Record<number,LinkNote>={};
+    feedback.forEach((note,index)=>{if(note.kind!=="empty")notes[index]=note;});
+    if(!links.some(link=>link.trim()))notes[0]={kind:"invalid",message:"Escribe tu web o pega el enlace de una red social."};
+    setLinkNotes(notes);
+    const invalid=Object.entries(notes).find(([,note])=>note.kind==="invalid");
+    if(invalid){document.querySelector<HTMLInputElement>(`[name="assistantSource${invalid[0]}"]`)?.focus();return;}
+    let normalized:string[];try{normalized=normalizeSourceLinks(links);}catch(error){setError(error instanceof Error?error.message:"Revisa los enlaces.");return;}
+    const requestController=new AbortController();controller.current=requestController;onBusy(true);setError("");setMessage("");setPreviews({});setElapsed(0);setProgressMessage('Abriendo los enlaces de tu empresa…');
+    try{
+      const patch=await configureOnboarding(normalized,currentData,{
+        signal:requestController.signal,
+        onPhase:(next:"sources"|"steps")=>setPhase(next),
+        onProgress:(next:number[])=>setCompleted(next),
+        onEvent:(event:ProgressEvent)=>{
+          if(event.type==='reset'){setPreviews({});setCompleted([]);}
+          if(event.type==='source'&&event.message)setProgressMessage(event.message);
+          const section=event.section;
+          if(event.type==='section'&&typeof section==='number'&&Number.isInteger(section)&&section>=0&&section<6){setPreviews(previous=>({...previous,[section]:event.answers||[]}));setProgressMessage(`${sectionNames[section]}: propuesta preparada.`);}
+        },
+        request:async(payload:{links?:string[]},onEvent?:(event:ProgressEvent)=>void)=>{const response=await fetch("/api/onboarding/assistant",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...payload,...(payload.links?{stream:true}:{})}),signal:requestController.signal});const result=await readAssistantResponse(response,onEvent) as {ok?:boolean;error?:string};if(!response.ok||!result.ok)throw Error(result.error||"unavailable");return result;}
+      }) as Values;
+      if(requestController.signal.aborted)return;
+      onApply(patch);setEnteredLinks(normalized);setMessage("Ya está. Revisa los datos de tu empresa.");
+    }catch(error){if(!requestController.signal.aborted){setCompleted([]);setPreviews({});setError(error instanceof Error&&/^(No pudimos|Añade|Revisa|Utiliza|Puedes añadir)/.test(error.message)?error.message:customerError());}}
+    finally{if(controller.current===requestController){setPhase("idle");onBusy(false);}}
   }
-  async function analyze() {
-    setError(""); setStage("loading");
-    try {
-      const response = await fetch("/api/onboarding/assistant", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ website }), signal: AbortSignal.timeout(300000) });
-      const result = await response.json() as Analysis & {ok?:boolean;error?:string};
-      if (!response.ok || !result.ok) throw new Error(result.error || "No pudimos analizar la web.");
-      const previous = readSaved(storageKey(result.website));
-      const baseline=previous?normalizeReviewValues({...Object.fromEntries(previous.analysis.fields.map(field=>[field.key,field.value])),...(previous.analysis.logo?{logoUrl:previous.analysis.logo.url}:{}),...(previous.analysis.priceEntries?.length?{servicePrices:JSON.stringify(previous.analysis.priceEntries)}:{}),website:previous.analysis.website}):{};
-      const edits = previous ? Object.fromEntries(Object.entries(previous.values).filter(([key,value]) => value !== baseline[key])) : {};
-      setAnalysis(previous&&(previous.values.leadQuestionsEdited==="true"||previous.approved?.includes("leadQuestions"))?{...result,leadQuestions:previous.analysis.leadQuestions}:result); setValues(normalizeReviewValues({ ...Object.fromEntries(result.fields.map((field: Field) => [field.key, field.value])), ...(result.logo?{logoUrl:result.logo.url}:{}), ...(result.priceEntries?.length?{servicePrices:JSON.stringify(result.priceEntries)}:{}), ...edits, website: result.website,websiteLanguage:result.fields.find((field:Field)=>field.key==="primaryLanguage")?.value||"" })); setApproved([]);
-      setAnswers({...stepPlanAnswers(result.stepPlans||[]),...seedQuestionnaireAnswers(currentData,result.website,previous?.answers || {})}); setAnswersBeforeProposal(null);setNotes(previous?.notes || ""); setQuestionIndex(0); setStage("review");
-      const nextHistory = [result.website, ...history.filter(url => storageKey(url) !== storageKey(result.website))].slice(0, 8);
-      setHistory(nextHistory); save("focus-assistant-history", nextHistory);
-    } catch { setError(customerError()); setStage("url"); }
-  }
-  function apply() {
-    if (!analysis) return;
-    const patch: FormState = { ...normalizePatch(values),...questionnairePatch({...values,...answers},completeQuestionnaire(analysis.questions)),assistantQuestionnaireVersion:questionnaireVersion, assistantWebsite: analysis.website, assistantSources: JSON.stringify(analysis.sources), assistantNotes: notes };
-
-    patch.leadQuestionConfig = JSON.stringify(analysis.leadQuestions.map((q, i) => ({ ...q, id: String(i + 1) })));
-    const radarGoal = String(patch.radarGoal || "");
-    if (notes || radarGoal) patch.prospectPreferences = [String(patch.prospectPreferences||""),notes, radarGoal ? `Objetivo de Radar: ${radarGoal}` : ""].filter(Boolean).join("\n");
-    onApply(customerPatch(patch)); setApplied(values.companyName || "tu empresa"); setOpen(false);
-  }
-  function applyHelp(updates: HelpUpdate[]) {
-    const patch:FormState={};
+  function applyHelp(updates:HelpUpdate[]){
+    const patch:Values={};
     for(const update of updates){
-      if(["accuracy","terms","ghlPreparationAuthorization","legalName","billingLegalName"].includes(update.field))continue;
-      if(!["socialProfiles","communicationLanguages","servicePrices","leadQuestionConfig"].includes(update.field) && (Array.isArray(currentData[update.field]) || ["mainService","services","sectors","targetCountries","targetClientTypes","additionalLanguages"].includes(update.field) || update.value.trim().startsWith("["))){try{const value=JSON.parse(update.value);patch[update.field]=Array.isArray(value)?value.map(String):[String(value)];}catch{patch[update.field]=update.value.split(/[,\n]+/).map(v=>v.trim()).filter(Boolean);}}
+      if([...retiredCustomerFields,"accuracy","terms","ghlPreparationAuthorization","legalName","billingLegalName","customDomainEnabled","whatsappCostAcceptance","adCampaignHistory"].includes(update.field))continue;
+      if(Array.isArray(currentData[update.field])){try{const value=JSON.parse(update.value);patch[update.field]=Array.isArray(value)?value.map(String):[String(value)];}catch{patch[update.field]=update.value.split(/[,\n]+/).map(value=>value.trim()).filter(Boolean);}}
       else patch[update.field]=update.value;
     }
-    if(open&&analysis){
-      setValues(previous=>normalizeReviewValues({...previous,...Object.fromEntries(Object.entries(patch).filter(([,v])=>typeof v==="string"))} as Record<string,string>));
-      for(const [key,value] of Object.entries(patch))if(completeQuestionnaire(analysis.questions).some(q=>q.field===key||q.otherField===key))setAnswers(previous=>({...previous,[key]:typeof value==="boolean"?String(value):value}));
-      if(typeof patch.leadQuestionConfig==="string"){const questions=jsonList<LeadQuestion>(patch.leadQuestionConfig);setAnalysis(previous=>previous?{...previous,leadQuestions:questions.filter(q=>typeof q.question==="string"&&Array.isArray(q.options)&&q.options.every(o=>typeof o==="string")&&["Selección única","Selección múltiple"].includes(q.type))}:previous);}
-      setApproved([]);
-    }else onHelpPatch(patch);
+    onHelpPatch(patch);
   }
-  const allQuestions=completeQuestionnaire(analysis?.questions||[]);
-  const allAnswers={...values,...answers};
-  const coverage=questionnaireCoverage(allQuestions,allAnswers);
+  function checkLink(index:number){
+    const note=sourceEntryFeedback(links[index]);
+    if(note.kind==="valid"&&note.url&&note.url!==links[index])changeLinks(links.map((link,i)=>i===index?note.url!:link));
+    setLinkNotes(previous=>({...previous,[index]:note}));
+  }
   return <>
-    <button type="button" className="context-help-trigger" onClick={()=>setHelpOpen(true)}>Ayuda y ajustes</button>
-    <ContextHelp key={String((open&&analysis?analysis.website:currentData.website)||"draft")} open={helpOpen} onClose={()=>setHelpOpen(false)} getContext={()=>({page:"onboarding",contextId:String((open&&analysis?analysis.website:currentData.website)||"draft"),company:open&&analysis?values.companyName:currentData.companyName,values:open&&analysis?{...values,...answers}:currentData})} onApply={applyHelp}/>
-    <section className="assistant-entry" aria-label="Configura tu empresa desde su web">
-      <div><p className="eyebrow">TU WEB ES EL PUNTO DE PARTIDA</p><h2>Menos campos.<br />Más fácil empezar.</h2><p>Preparamos tu ficha desde la web de tu empresa. Tú revisas los datos y nos cuentas qué quieres conseguir.</p></div>
-      <div className="assistant-entry-actions"><button type="button" className="primary" onClick={() => setOpen(true)}>Configurar con mi web</button>{currentData.website&&<button type="button" className="secondary" onClick={()=>{const url=String(currentData.assistantWebsite||currentData.website);if(restore(url)){setStage("review");setQuestionIndex(0);}else{setWebsite(url);setStage("url");}setOpen(true);}}>Revisar mi configuración</button>}<button type="button" className="assistant-link" onClick={onManual}>Completar manualmente</button><small>Descripción, marca y servicios. Siempre editables.</small></div>
+    <section className={`inline-source simple-setup${working?" is-working":""}`} aria-label="Prepara tu empresa" aria-busy={working} hidden={manual||reviewing&&!working}>
+      <div className={`brand setup-brand${working?" is-working":""}`} role="img" aria-label="Focus Business"><i aria-hidden="true">F</i><span>FOCUS<small>BUSINESS</small></span></div>
+      {working?<>
+        <h1>Estamos preparando tu empresa</h1><p role="status" aria-live="polite">{progressMessage}</p>
+        <p className="preparation-wait">Puede tardar unos minutos. Mantén esta página abierta mientras preparamos tus datos.</p>
+        <small className="preparation-elapsed" aria-live="off">{Math.floor(elapsed/60)}:{String(elapsed%60).padStart(2,'0')} transcurridos · Seguimos preparando tu configuración.</small>
+      </>:entryMode==="choice"?<>
+        <h1>Configura tu empresa</h1><p>Elige cómo quieres completar tus datos.</p>
+        <div className="setup-mode-options"><button type="button" className="setup-mode automatic-answer-button" onClick={()=>setEntryMode("automatic")}><strong>Completar automáticamente →</strong><span>Con tu web o una red social. Prepararemos los datos para que los revises.</span></button><button type="button" className="setup-mode" onClick={chooseManual}><strong>Completar manualmente →</strong><span>Escribe tus datos. No necesitas web ni redes sociales.</span></button></div>
+        {canResume&&<button type="button" className="primary simple-start" onClick={onReview}>Continuar con mis datos</button>}
+        <button type="button" className="assistant-link" onClick={()=>setHelpOpen(value=>!value)}>¿Necesitas ayuda?</button>
+      </>:<>
+        <h1>Pega un enlace de tu empresa</h1><p>Puede ser tu web o tu red social. Nosotros preparamos el resto.</p>
+        <div className="source-links">{links.map((link,index)=><div className="source-link-row" key={index}>
+          <div className="source-field"><label className="input"><span>{index===0?"Web o red social":"Otro enlace"}</span><input ref={index===0?sourceInput:undefined} name={`assistantSource${index}`} inputMode="url" autoComplete="url" value={link} onChange={event=>changeLinks(links.map((value,i)=>i===index?event.target.value:value))} onBlur={()=>checkLink(index)} onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();void analyze();}}} placeholder={index===0?"tuempresa.com":"instagram.com/tuempresa"} aria-invalid={linkNotes[index]?.kind==="invalid"} aria-describedby={`source-note-${index}`}/></label>
+          <small id={`source-note-${index}`} className={`source-note${linkNotes[index]?.kind==="invalid"?" invalid":""}`} role={linkNotes[index]?.kind==="invalid"?"alert":undefined}>{linkNotes[index]?.message||(index===0?"También vale sin https://.":"")}</small></div>
+          {links.length>1&&<button type="button" className="assistant-link" aria-label={`Quitar enlace ${index+1}`} onClick={()=>changeLinks(links.filter((_,i)=>i!==index))}>Quitar</button>}
+        </div>)}</div>
+        {links.length<maxSourceLinks&&<button className="assistant-link add-source" type="button" onClick={()=>changeLinks([...links,""])}>+ Añadir otro enlace</button>}
+        <button className="primary configure-all simple-start" type="button" onClick={()=>canResume?onReview():void analyze()}>{canResume?"Ver mis datos":"Empezar"}</button>
+        {canResume&&<button className="assistant-link" type="button" onClick={()=>void analyze()}>Volver a preparar</button>}
+        <div className="setup-alternatives"><button type="button" className="assistant-link" onClick={()=>setEntryMode("choice")}>← Elegir otra forma de completar</button><button type="button" className="assistant-link" onClick={()=>setHelpOpen(value=>!value)}>¿Necesitas ayuda?</button></div>
+      </>}
+      {working&&<ol className="preparation-list" aria-label="Preparación de tu empresa">{sectionNames.map((name,index)=><li className={done.includes(index)?"is-complete":activeSection===index?"is-active":""} key={name} aria-current={activeSection===index?"step":undefined}><span className="stage-check" aria-hidden="true">{done.includes(index)?"✓":activeSection===index?"":"·"}</span><span>{name}{previews[index]?.length>0&&<ul className="preparation-answers">{previews[index].map((answer,i)=><li key={i}><span>{answer.label}</span><strong>{answer.value}</strong>{answer.suggested&&<small>Propuesta editable</small>}</li>)}</ul>}</span><small>{done.includes(index)?"Listo":activeSection===index?"Preparando…":""}</small></li>)}</ol>}
+      {error&&<p className="notice error" role="alert">{error}</p>}{!working&&reviewing&&message&&<p className="notice success" role="status">{message}</p>}
+      {working&&<button className="assistant-link" type="button" onClick={chooseManual}>Prefiero completarlo yo</button>}
+      {!working&&reviewing&&prepared&&<><button type="button" className="primary" onClick={onReview}>Revisar mis datos ↓</button><button type="button" className="assistant-link" onClick={chooseWeb}>Cambiar enlaces</button></>}
+      {reviewing&&currentData.assistantPreparationNotice&&<p className="config-hint">{String(currentData.assistantPreparationNotice)}</p>}
     </section>
-
-    {applied && <div className="assistant-applied" role="status"><strong>Ficha de {applied} preparada.</strong><span>Solo queda revisar el resumen y las confirmaciones finales.</span><button type="button" className="assistant-link" onClick={() => { setStage("url"); setWebsite(""); setError(""); setOpen(true); }}>Configurar otra empresa</button></div>}
-    <dialog ref={dialog} className="assistant-dialog" onCancel={() => setOpen(false)} aria-labelledby="assistant-title">
-      <div className="assistant-shell">
-        <div className="assistant-top"><a className="brand" href="#assistant-title" onClick={e => e.preventDefault()}><i>F</i><span>FOCUS<small>BUSINESS</small></span></a><button type="button" className="assistant-link" onClick={()=>setHelpOpen(true)}>Ayuda y ajustes</button><button type="button" className="assistant-close" aria-label="Cerrar asistente" onClick={() => setOpen(false)}>×</button></div>
-        <div className="assistant-body">
-          <p className="eyebrow">CONFIGURACIÓN INICIAL</p>
-          <h2 id="assistant-title" tabIndex={-1} ref={title}>{stage === "url" ? "Empecemos por tu web." : stage === "loading" ? "Preparando tu configuración." : stage === "review" ? "Esto es lo que encontramos." : stage === "questions" ? "¿Con quién hablamos?" : "Todo preparado para empezar."}</h2>
-          {stage === "url" && <><p className="assistant-intro">Comparte la web de tu empresa. Prepararemos los datos de tu negocio, marca y servicios para que solo tengas que revisarlos.</p><form onSubmit={e => { e.preventDefault(); void analyze(); }}><label className="input"><span>Sitio web de tu empresa</span><input name="assistantWebsite" type="text" inputMode="url" autoComplete="url" value={website} onChange={e => setWebsite(e.target.value)} placeholder="https://tuempresa.com" required /></label>{error && <div className="notice error" role="alert">{error}</div>}<div className="assistant-actions"><button className="primary" disabled={!website.trim()} type="submit">Preparar mi configuración</button><button type="button" className="assistant-link" onClick={() => { setOpen(false); onManual(); }}>Continuar manualmente</button></div></form>{analysis && <button type="button" className="assistant-link" onClick={() => setStage("review")}>Retomar la configuración de {analysis.fields.find(f => f.key === "companyName")?.value || analysis.website}</button>}{history.length > 0 && <div className="assistant-history"><p>Retomar una ficha guardada</p>{history.map(url => <button type="button" key={url} onClick={() => restore(url)}>{new URL(url).hostname}</button>)}</div>}<p className="assistant-footnote">¿Tu web es privada o todavía no está lista? Puedes continuar manualmente.</p></>}
-          {stage === "loading" && <div className="assistant-loading" role="status" aria-live="polite"><div className="assistant-orbit"><span>F</span></div><p>Preparando tu configuración…</p><small>Puede tardar unos minutos. Puedes dejar esta ventana abierta.</small></div>}
-          {stage === "review" && analysis && <><p className="assistant-intro">Hemos preparado tu ficha y una propuesta inicial. Revisa lo esencial; podrás cambiar cualquier detalle después.</p><div className="customer-company"><div className="customer-company-heading">{/^https?:\/\//i.test(values.logoUrl||"")||/^\/api\/onboarding\/assets\/[a-f0-9]{24}\.(?:png|jpg|webp|gif|svg)$/.test(values.logoUrl||"")?<img src={values.logoUrl} alt={`Logo de ${values.companyName||"tu empresa"}`} referrerPolicy="no-referrer"/>:null}<div><h3>{values.companyName}</h3><p>{values.activity}</p></div></div><p>{values.description}</p><dl className="customer-company-facts"><div><dt>Contacto</dt><dd>{values.businessEmail||"Por añadir"}<br/>{values.contactPhone}</dd></div><div><dt>Ubicación</dt><dd>{values.location}</dd></div><div><dt>Idiomas</dt><dd>{[...new Set([values.primaryLanguage,...jsonList<string>(values.communicationLanguages)])].filter(Boolean).join(" · ")}</dd></div></dl><p className="config-hint">Los servicios, el público y las preferencias están preparados como punto de partida. Tú decides los ajustes.</p></div><details className="assistant-details"><summary>Revisar los seis pasos</summary><SixStepPlan plans={analysis.stepPlans||[]} values={allAnswers} reviewed={approved} onReview={section=>{setQuestionIndex(section);setAdvancedQuestions(true);setStage("questions");}} onReset={analysis.stepPlans?.length?()=>{setAnswersBeforeProposal(answers);setAnswers(stepPlanAnswers(analysis.stepPlans));setApproved(previous=>previous.filter(item=>!item.startsWith("step-")));}:undefined} onUndo={answersBeforeProposal?()=>{setAnswers(answersBeforeProposal);setAnswersBeforeProposal(null);}:undefined}/></details>{!analysis.stepPlans?.length&&<p className="notice">Vuelve a preparar esta ficha para actualizar todas sus preferencias.</p>}<details className="assistant-details"><summary>Editar empresa, contacto, marca y precios</summary><ConfigurationReview values={values} onChange={(key,value)=>setValues(previous=>({...previous,[key]:value}))} approved={approved} onApprove={(group,yes)=>setApproved(previous=>yes?[...new Set([...previous,group])]:previous.filter(item=>item!==group))} services={analysis.questions.find(q=>q.field==="mainService")?.options.filter(item=>!/^Otro|pendiente/i.test(item))||[]} logoNote={analysis.logo?.note}/></details>{analysis.warnings.length>0&&<details className="assistant-details"><summary>Observaciones para revisar</summary><ul>{analysis.warnings.map((warning,i)=><li key={i}>{warning}</li>)}</ul></details>}<div className="assistant-actions"><button type="button" className="secondary" onClick={()=>setStage("url")}>Cambiar sitio web</button><button type="button" className="primary" onClick={()=>{setApproved(previous=>[...new Set([...previous,...reviewGroups])]);setQuestionIndex(0);setAdvancedQuestions(false);setStage("questions");}}>Continuar</button></div></>}
-          {stage === "questions" && analysis && <FullQuestionnaire onQuickFinish={apply} initialAdvanced={advancedQuestions} context={{...Object.fromEntries(analysis.fields.map(field=>[field.key,field.value])),companyName:values.companyName,website:analysis.website}} pendingOptions={analysis.pendingOptions||[]} pendingOptionsContext={analysis.pendingOptionsContext||""} onOptions={receivePendingOptions} adaptations={analysis.questions} plans={analysis.stepPlans||[]} reviewed={approved} onReview={section=>setApproved(previous=>[...new Set([...previous,`step-${section}`])])} values={allAnswers} section={questionIndex} onSection={setQuestionIndex} onChange={(field,value)=>{setAnswers(previous=>({...previous,[field]:value}));setApproved(previous=>previous.filter(item=>item!==`step-${questionIndex}`));}} onBack={()=>setStage("review")} onFinish={()=>setStage("finish")}/>}
-          {stage === "finish" && analysis && <><p className="assistant-intro">Tu ficha está preparada. Puedes añadir una indicación o revisar las preguntas que recibirán tus futuros clientes.</p><div className="questionnaire-review">{coverage.map(section=><details className="assistant-details" key={section.id}><summary>{section.title}</summary><button type="button" className="assistant-link" onClick={()=>{setQuestionIndex(section.id);setStage("questions");}}>Editar este bloque</button><dl className="assistant-answer-summary">{allQuestions.filter(q=>q.section===section.id&&matchesCondition(q.when,allAnswers)).map(q=><div key={q.field}><dt>{q.question}</dt><dd>{hasQuestionAnswer(q,allAnswers)?Array.isArray(allAnswers[q.field])?(allAnswers[q.field] as string[]).join(", "):String(allAnswers[q.field]):"Lo coordinaremos contigo"}{q.otherField&&allAnswers[q.otherField]?` · ${allAnswers[q.otherField]}`:""}</dd></div>)}</dl></details>)}</div><label className="input"><span>¿Quieres añadir algo más? (opcional)</span><textarea value={notes} onChange={e => setNotes(e.target.value)} placeholder="Prioridades, exclusiones, matices de marca o cualquier detalle que quieras tener en cuenta." /></label><details className="assistant-details"><summary>Ver y editar las preguntas de captación</summary><LeadQuestionsEditor questions={analysis.leadQuestions} onChange={questions=>{setAnalysis(previous=>previous?{...previous,leadQuestions:questions}:previous);setValues(previous=>({...previous,leadQuestionsEdited:"true"}));}} context={{...values,answers}} language={customerQuestionLanguage(values)} onLanguage={language=>setValues(previous=>({...previous,leadQuestionLanguage:language}))} approved={approved.includes("leadQuestions")} onApprove={yes=>setApproved(previous=>yes?[...new Set([...previous,"leadQuestions"])]:previous.filter(group=>group!=="leadQuestions"))}/></details><div className="assistant-actions"><button type="button" className="secondary" onClick={() => {setQuestionIndex(0);setAdvancedQuestions(true);setStage("questions");}}>Personalizar configuración</button><button type="button" className="primary" onClick={apply}>Revisar y terminar</button></div></>}
-        </div>
-      </div>
-    </dialog>
+      {reviewing&&prepared&&reports.length>0&&<details className="source-reports"><summary>Enlaces utilizados</summary><ul>{reports.map(report=><li key={report.url}><a href={report.url} target="_blank" rel="noreferrer">{report.url}</a><span>{report.status==="used"||report.status==="covered"?"Información incorporada":report.status==="different_company"?"No incorporado: parece corresponder a otra empresa":"No pudimos leer este enlace. Usamos los demás."}</span></li>)}</ul></details>}
+    {(manual||reviewing)&&!working&&<div className="inline-help-entry"><button type="button" className="assistant-link" onClick={()=>setHelpOpen(value=>!value)}>Tengo una duda</button><span>Tu avance se guarda en este navegador.</span></div>}
+    <ContextHelp inline open={helpOpen} scope="onboarding" onClose={()=>setHelpOpen(false)} getContext={()=>({page:"onboarding",journey:"Inicio automático con enlaces o manual sin web. Un paso visible cada vez; Continuar abre el siguiente y Anterior permite volver. Solo se ofrecen Google Meet, WhatsApp, Meta Ads y Google Ads. Al final se reserva una llamada de 15 minutos con Moisses Bossio antes de enviar. Los permisos se revisan en la llamada. Nunca confirmes una reserva, costes ni permisos por el cliente.",contextId:String(currentData.website||"draft"),company:currentData.companyName,values:currentData})} onApply={applyHelp}/>
   </>;
 }
-
-
-

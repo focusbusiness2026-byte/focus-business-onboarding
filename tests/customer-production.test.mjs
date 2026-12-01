@@ -6,6 +6,7 @@ import {readFile} from "node:fs/promises";
 import {customerPatch,customerError,onboardingDraftKey,customerQuestionLanguage} from "../lib/customer-journey.mjs";
 import {proxyAssistant} from "../lib/assistant-proxy.mjs";
 import {createAssistantService} from "../scripts/assistant-service.mjs";
+import {readAssistantResponse} from '../lib/assistant-progress.mjs';
 
 test("a single contact is reused without overwriting another assigned person or approving consent",()=>{
   const input={contactName:"Cliente",businessEmail:"contacto@example.com",accuracy:false,terms:false,ghlPreparationAuthorization:false};
@@ -64,12 +65,21 @@ test("production service requires authentication, limits consumption, routes act
 
 
 test("help answers informational questions without proposing unsolicited edits and removes unchanged updates",async()=>{
-  const dependencies={env:{OPENAI_API_KEY:"test"},call:async()=>Response.json({output:[{content:[{type:"output_text",text:JSON.stringify({answer:"Los accesos se coordinan después.",updates:[{field:"responseTime",label:"Respuesta",value:"En 4 horas"}]})}]}]})};
-  const context={values:{responseTime:"En 4 horas"}};
+  const dependencies={env:{OPENAI_API_KEY:"test"},call:async()=>Response.json({output:[{content:[{type:"output_text",text:JSON.stringify({answer:"Los accesos se coordinan después.",updates:[{field:"timezone",label:"Zona horaria",value:"Europe/Madrid"}]})}]}]})};
+  const context={values:{timezone:"Europe/Madrid"}};
   const faq=await answerContextHelp({message:"¿Tengo que completar los accesos y la telefonía para terminar?",context},dependencies);
   assert.deepEqual(faq.updates,[]);
-  const unchanged=await answerContextHelp({message:"Cambia la respuesta a En 4 horas",context},dependencies);
+  const unchanged=await answerContextHelp({message:"Cambia la zona horaria a Europe/Madrid",context},dependencies);
   assert.deepEqual(unchanged.updates,[]);
-  const changed=await answerContextHelp({message:"Cambia la respuesta a En 4 horas",context:{values:{responseTime:"En 24 horas"}}},dependencies);
-  assert.equal(changed.updates[0].field,"responseTime");
+  const changed=await answerContextHelp({message:"Cambia la zona horaria a Europe/Madrid",context:{values:{timezone:"America/Lima"}}},dependencies);
+  assert.equal(changed.updates[0].field,"timezone");
+});
+
+test('authenticated service and production proxy deliver real progress before the analysis finishes',async(t)=>{
+  const token='s'.repeat(40);let release;const gate=new Promise(resolve=>{release=resolve;});
+  const service=createAssistantService({env:{ASSISTANT_SERVICE_TOKEN:token},analyze:async(website,{onEvent})=>{onEvent({type:'source',message:'Web consultada'});await gate;return{ok:true,website};}});
+  service.listen(0,'127.0.0.1');await once(service,'listening');t.after(()=>{release();service.closeAllConnections();service.close();});
+  const response=await proxyAssistant(new Request('https://onboarding.example/api/onboarding/assistant',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({website:'https://example.com',stream:true})}),{env:{ASSISTANT_SERVICE_URL:`http://127.0.0.1:${service.address().port}`,ASSISTANT_SERVICE_TOKEN:token}});
+  let saw;const seen=new Promise(resolve=>{saw=resolve;});const reading=readAssistantResponse(response,event=>{assert.equal(event.message,'Web consultada');saw();});
+  await seen;release();assert.equal((await reading).ok,true);
 });

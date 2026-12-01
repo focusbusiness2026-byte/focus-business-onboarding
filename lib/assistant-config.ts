@@ -1,6 +1,7 @@
 export type AssistantValues = Record<string, string>;
 export type SocialProfile = { network: string; url: string; customName?: string };
 export type ServicePrice = { service: string; amount: string; currency: string; basis: string; sourceUrl?: string };
+export function normalizeFontName(value:string){return value.match(/^(?:No publicad[ao]|No detectad[ao]|Not published|Not detected)\s*\(\s*(?:sugerid[ao]|suggested):\s*([^()]+)\s*\)$/i)?.[1]?.trim()||value;}
 export const activityOptions = ["Productora audiovisual", "Estudio creativo y digital", "Agencia creativa", "Estudio de animación y motion", "Estudio de fotografía", "Eventos y streaming", "Otro"];
 export const languageOptions = ["Español", "Inglés", "Catalán", "Portugués", "Francés", "Alemán", "Italiano", "Otro"];
 export const networks = ["Instagram", "LinkedIn", "Facebook", "TikTok", "YouTube", "Vimeo", "Behance", "X", "Otra"];
@@ -13,6 +14,7 @@ export function parseSocialProfiles(raw: string): SocialProfile[] {
 }
 export function normalizeReviewValues(raw: AssistantValues): AssistantValues {
   const next={...raw};
+  for(const key of ["headingFont","bodyFont"])if(next[key])next[key]=normalizeFontName(next[key]);
   next.websiteLanguage=next.websiteLanguage || next.primaryLanguage || "";
   for(const key of ["legalName","legalAddress","legalCity","legalCountry","billingLegalName","billingTaxId","billingAddress","billingEmail"]) delete next[key];
   if(!activityOptions.includes(next.activity)) { next.activityOther=next.activityOther || next.activity;next.activity="Otro"; }

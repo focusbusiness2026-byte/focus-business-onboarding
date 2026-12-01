@@ -26,7 +26,7 @@ if (process.env.OPENAI_API_KEY && process.env.FOCUS_ASSISTANT_FIXTURE !== "true"
     process.env.FOCUS_OPENAI_AUTHENTICATED = check.ok ? "true" : "false";
   } catch { process.env.FOCUS_OPENAI_AUTHENTICATED = "unknown"; }
 }
-console.log(`Focus · revisión local · ${process.env.FOCUS_ASSISTANT_FIXTURE === "true" ? "simulación explícita de QA" : process.env.FOCUS_OPENAI_AUTHENTICATED === "true" ? "OpenAI validado" : "OpenAI pendiente de una configuración válida"}`);
+console.log(`Focus · revisión local · ${process.env.FOCUS_PUBLIC_ASSISTANT_PREVIEW === "1" ? "asistente conectado al servicio existente" : process.env.FOCUS_ASSISTANT_FIXTURE === "true" ? "simulación explícita de QA" : process.env.FOCUS_OPENAI_AUTHENTICATED === "true" ? "OpenAI validado" : "OpenAI pendiente de una configuración válida"}`);
 const child = spawn(process.execPath, [fileURLToPath(new URL("./run-vinext.mjs", import.meta.url)), "dev", "--host", "127.0.0.1", "--port", process.env.FOCUS_REVIEW_PORT || "8130"], { stdio: "inherit", env: process.env });
 child.on("exit", (code) => { process.exitCode = code ?? 1; });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));

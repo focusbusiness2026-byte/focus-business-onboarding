@@ -6,6 +6,8 @@ import {analyzeWebsite,normalizeWebsite,fetchPublic,extractPage,ReviewError} fro
 import {resolveOfficialLogo,getLogoAsset} from "./assistant-assets.mjs";
 import {answerContextHelp,generateLeadQuestions} from "./context-help.mjs";
 import {generatePendingOptions} from "./pending-options.mjs";
+import {analyzeSourceLinks,normalizeSourceLinks} from "../lib/onboarding-sources.mjs";
+import {progressResponse} from '../lib/assistant-progress.mjs';
 
 export function createAssistantService({env=process.env,analyze=analyzeWebsite,help=answerContextHelp,questions=generateLeadQuestions,pending=generatePendingOptions,asset=getLogoAsset,now=Date.now}={}) {
   if(!env.ASSISTANT_SERVICE_TOKEN||env.ASSISTANT_SERVICE_TOKEN.length<32)throw new Error("Configure a private service token of at least 32 characters.");
@@ -38,7 +40,7 @@ export function createAssistantService({env=process.env,analyze=analyzeWebsite,h
       if(!input||typeof input!=="object"||Array.isArray(input))throw new ReviewError("La solicitud no es válida.");
       const time=now();for(const [id,item] of usage)if(time-item.start>=3600000)usage.delete(id);
       const client=String(req.headers["x-assistant-client"]||"unknown").slice(0,128);
-      const cost=input.action?1:3;
+      const cost=input.action?1:3*(Array.isArray(input.links)?normalizeSourceLinks(input.links).length:1);
       for(const [id,limit] of [[client,30],["__global__",300]]){
         const item=usage.get(id)||{start:time,count:0};
         if(item.count+cost>limit)throw new ReviewError("Has alcanzado el límite de consultas. Tu avance sigue guardado; inténtalo más tarde.",429);
@@ -55,8 +57,13 @@ export function createAssistantService({env=process.env,analyze=analyzeWebsite,h
       if(input.action==="lead_questions")return send(200,await questions(input,dependencies));
       if(input.action==="pending_options")return send(200,await pending(input,dependencies));
       if(input.action)throw new ReviewError("La solicitud no es válida.");
-      return send(200,await analyze(input.website,dependencies));
-    }catch(error){return send(error instanceof ReviewError?error.status:503,{ok:false,error:"No hemos podido completar tu solicitud. Tu avance sigue guardado; inténtalo de nuevo."});}
+      if(input.stream===true){
+        const response=progressResponse(async emit=>Array.isArray(input.links)?analyzeSourceLinks(input.links,{analyze:(website,{primary}={})=>analyze(website,{...dependencies,onEvent:primary?emit:undefined}),onEvent:emit}):analyze(input.website,{...dependencies,onEvent:emit}));
+        res.setHeader('Content-Type',response.headers.get('content-type'));res.flushHeaders();
+        try{for await(const chunk of response.body){if(res.destroyed)break;res.write(chunk);}}finally{await response.completion;}res.end();return;
+      }
+      return send(200,Array.isArray(input.links)?await analyzeSourceLinks(input.links,{analyze:website=>analyze(website,dependencies)}):await analyze(input.website,dependencies));
+    }catch(error){if(res.headersSent){res.end();return;}return send(error instanceof ReviewError?error.status:503,{ok:false,error:"No hemos podido completar tu solicitud. Tu avance sigue guardado; inténtalo de nuevo."});}
     finally{busy=false;}
   });
 }

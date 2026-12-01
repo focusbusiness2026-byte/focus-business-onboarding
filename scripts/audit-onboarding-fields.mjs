@@ -27,7 +27,7 @@ export async function auditOnboardingFields() {
       }
       if(typeof attrs.field==="string"&&tag!=="ErrorMessage"){
         const conditions=[];let step;
-        for(let parent=node.parent;parent;parent=parent.parent)if(ts.isBinaryExpression(parent)&&parent.operatorToken.kind===ts.SyntaxKind.AmpersandAmpersandToken){const condition=parent.left.getText(source);const match=condition.match(/^step === (\d)$/);if(match)step=Number(match[1]);else if(condition.includes("data."))conditions.push(condition);}
+        for(let parent=node.parent;parent;parent=parent.parent)if(ts.isBinaryExpression(parent)&&parent.operatorToken.kind===ts.SyntaxKind.AmpersandAmpersandToken){const condition=parent.left.getText(source);const match=condition.match(/^step\s*===\s*(\d)$/);if(match)step=Number(match[1]);else if(condition.includes("data."))conditions.push(condition);}
         if(step!==undefined)result.push({step,tag,...attrs,conditions:conditions.reverse()});
       }
     }

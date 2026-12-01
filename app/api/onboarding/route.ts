@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { buildDownstreamProfile } from "@/lib/downstream-profile";
 import { fetchAppsScriptJson } from "@/lib/apps-script-fetch";
+import {verifySetupBooking,SetupBookingError} from "@/lib/setup-booking.mjs";
+import {initialAccessDelivery,MagicLinkDeliveryUnconfirmedError} from "@/lib/initial-access-delivery.mjs";
+import {activeLeadFormPayload,leadFormSubmissionIssues} from '@/lib/lead-form-options.mjs';
 
 type SheetsWriteResponse = {
   ok?: boolean;
@@ -97,7 +100,8 @@ async function sendMagicLink(email: string, magicToken: string) {
   if (!url || !token) throw new Error("El envío del enlace de acceso no está configurado.");
   const magicUrl = new URL("/magic-login", publicOrigin);
   magicUrl.searchParams.set("token", magicToken);
-  const { response, payload: result } = await fetchAppsScriptJson<{ ok?: boolean; error?: string }>(url, {
+  let delivery;
+  try { delivery = await fetchAppsScriptJson<{ ok?: boolean; error?: string }>(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -106,7 +110,9 @@ async function sendMagicLink(email: string, magicToken: string) {
       magicUrl: magicUrl.toString(),
       _focusToken: token,
     }),
-  });
+    signal: AbortSignal.timeout(25_000),
+  }); } catch { throw new MagicLinkDeliveryUnconfirmedError(); }
+  const {response,payload:result}=delivery;
   if (!response.ok || result.ok !== true) throw new Error(result.error || "No se pudo enviar el enlace de acceso.");
 }
 
@@ -151,28 +157,18 @@ export async function POST(request: Request) {
       ? body.onboarding
       : body) as Record<string, unknown>;
     validateSubmission(payload);
+    const questionIssues=leadFormSubmissionIssues(payload);if(questionIssues.length)throw new SubmissionValidationError(questionIssues[0]);
+    Object.assign(payload,activeLeadFormPayload(payload),{whatsappCostAcceptance:''});
     const accountEmail = String(payload.contactEmail || payload.businessEmail || "").trim().toLowerCase();
     if (!accountEmail) throw new SubmissionValidationError("Añade un correo de contacto para recibir el enlace de acceso.");
+    const booking=await verifySetupBooking({appointmentId:String(payload.setupAppointmentId||""),email:accountEmail});
+    payload.setupAppointmentId=booking.appointmentId;payload.setupAppointmentStart=booking.startTime;
     const sheets = await saveToGoogleSheets(payload);
     const onboardingId = String(sheets.id || "");
     let accessLinkSent = false;
-    let issuedMagicToken = "";
     if (sheets.accessReady !== false) {
-      try {
-        const { createMagicLogin } = await import("@/lib/portal-auth");
-        const access = await createMagicLogin({ email: accountEmail, onboardingId, role: "Cliente" });
-        issuedMagicToken = access.magicToken;
-        if (access.magicToken) {
-          await sendMagicLink(access.email, access.magicToken);
-          accessLinkSent = true;
-        }
-      } catch {
-        if (issuedMagicToken) {
-          const { invalidateMagicLogin } = await import("@/lib/portal-auth");
-          await invalidateMagicLogin(issuedMagicToken).catch(() => undefined);
-        }
-        accessLinkSent = false;
-      }
+      const {createMagicLogin,invalidateMagicLogin}=await import("@/lib/portal-auth");
+      accessLinkSent=await initialAccessDelivery({create:()=>createMagicLogin({email:accountEmail,onboardingId,role:'Cliente'}),send:sendMagicLink,revoke:invalidateMagicLogin});
     }
     const downstreamProfile = buildDownstreamProfile(payload, onboardingId);
     const [prospection, viralRadar] = await Promise.all([
@@ -182,6 +178,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       ok: true,
       saved: { confirmed: true, id: sheets.id, row: sheets.row, deduplicated: sheets.deduplicated === true, submittedAt: payload.submittedAt },
+      booking,
       sheets: { configured: true },
       prospection,
       viralRadar,
@@ -189,6 +186,7 @@ export async function POST(request: Request) {
       downstream: { schemaVersion: downstreamProfile.schema_version, externalSearchStarted: false },
     });
   } catch (error) {
+    if(error instanceof SetupBookingError)return NextResponse.json({ok:false,saved:{confirmed:false},error:error.message},{status:error.status});
     const validationError = error instanceof SubmissionValidationError;
     const saveNotConfirmed = error instanceof SaveNotConfirmedError;
     const needsReview = error instanceof SubmissionNeedsReviewError;

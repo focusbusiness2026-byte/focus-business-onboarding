@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {testAppointmentId,mockBookingResponse} from "./fixtures/setup-booking.mjs";
+test.before(()=>{process.env.FOCUS_GHL_BOOKING_TOKEN="test-only-value";});
+test.after(()=>{delete process.env.FOCUS_GHL_BOOKING_TOKEN;});
 
 const payload = {
   companyName: "Productora de prueba",
+  setupAppointmentId:testAppointmentId,
   contactEmail: "contacto@productora.example.test",
   accuracy: true,
   terms: true,
@@ -30,6 +34,7 @@ test("an ambiguous Apps Script reply does not claim a save, while a confirmed re
   let mode = "ambiguous";
   const outbound = [];
   t.mock.method(globalThis, "fetch", async (input, init) => {
+    const booking=mockBookingResponse(input,payload.contactEmail);if(booking)return booking;
     assert.equal(String(input), process.env.GOOGLE_SHEETS_WEBHOOK_URL);
     assert.equal(init.method, "POST");
     const body = JSON.parse(init.body);
@@ -77,12 +82,14 @@ test("the existing downstream profile preserves generated lead questions and the
   process.env.FOCUS_PORTAL_TOKEN = "test-token";
   process.env.VIRAL_RADAR_SYNC_URL = "https://radar.example.test/sync";
   process.env.VIRAL_RADAR_SYNC_TOKEN = "test-sync";
+  payload.leadQuestionBrief="Servicio y proyecto";payload.leadQuestionSourceText="Servicio y proyecto";
   payload.leadQuestionConfig = JSON.stringify([{ id:"1", question:"¿Qué servicio necesitas?", type:"Selección única", options:["Vídeo","Otro"],required:false }]);
   payload.servicePrices=JSON.stringify([{service:"Vídeo",amount:"1500",currency:"EUR",basis:"Por proyecto"}]);
   payload.additionalLanguages=["Inglés"];
-  t.after(() => { delete process.env.VIRAL_RADAR_SYNC_URL; delete process.env.VIRAL_RADAR_SYNC_TOKEN; delete payload.leadQuestionConfig; delete payload.servicePrices; delete payload.additionalLanguages; });
+  t.after(() => { delete process.env.VIRAL_RADAR_SYNC_URL; delete process.env.VIRAL_RADAR_SYNC_TOKEN; delete payload.leadQuestionConfig; delete payload.leadQuestionBrief;delete payload.leadQuestionSourceText; delete payload.servicePrices; delete payload.additionalLanguages; });
   let received;
   t.mock.method(globalThis,"fetch",async(input,init) => {
+    const booking=mockBookingResponse(input,payload.contactEmail);if(booking)return booking;
     if(String(input)===process.env.GOOGLE_SHEETS_WEBHOOK_URL) return Response.json({ok:true,saved:true,id:"ONB-12345678",row:2,accessReady:false});
     assert.equal(String(input),process.env.VIRAL_RADAR_SYNC_URL);
     received=JSON.parse(init.body);
@@ -91,7 +98,27 @@ test("the existing downstream profile preserves generated lead questions and the
   const response=await requestApp(); assert.equal(response.status,200);
   assert.match(received.campaign.lead_questions,/¿Qué servicio necesitas\?/);
   assert.match(received.campaign.lead_questions,/Vídeo \| Otro/);
-  assert.match(received.campaign.lead_questions,/opcional/);
+  assert.match(received.campaign.lead_questions,/obligatoria/);
+  assert.doesNotMatch(received.campaign.lead_questions,/opcional/);
+  assert.deepEqual(received.campaign.lead_fields,['Nombre','Teléfono','Email']);
   assert.match(received.service_prices,/1500/);
   assert.deepEqual(received.brand.additional_languages,["Inglés"]);
+});
+
+test('invalid or restricted lead questions cannot reach booking or Sheets',async t=>{
+ payload.leadQuestionBrief="Servicio y proyecto";payload.leadQuestionSourceText="Servicio y proyecto";
+ const original=payload.leadQuestionConfig;t.after(()=>{delete payload.leadQuestionBrief;delete payload.leadQuestionSourceText;if(original===undefined)delete payload.leadQuestionConfig;else payload.leadQuestionConfig=original;});
+ let requested=0;t.mock.method(globalThis,'fetch',async()=>{requested++;throw Error('must not request an external service');});
+ for(const config of ['[{"options":[]}]',JSON.stringify([{question:'¿Cuál es tu DNI?',type:'Respuesta corta',options:[],required:true}]),JSON.stringify([{question:'',type:'Respuesta corta',options:[],required:true}])]){
+  payload.leadQuestionConfig=config;const response=await requestApp();assert.equal(response.status,400);
+ }
+ assert.equal(requested,0);
+});
+
+test('WhatsApp selection needs no price acknowledgement and a contact-only form cannot submit stale questions',async t=>{
+ process.env.GOOGLE_SHEETS_WEBHOOK_URL='https://script.google.com/macros/s/test/exec';process.env.FOCUS_PORTAL_TOKEN='test-token';
+ Object.assign(payload,{toolsToConnect:['WhatsApp'],leadQuestionPreset:'none',leadQuestionConfig:'[{"question":"Old question","type":"Selección única","options":["One","Two"]}]',additionalLeadQuestions:'Old custom text'});
+ t.after(()=>{for(const key of ['toolsToConnect','leadQuestionPreset','leadQuestionConfig','additionalLeadQuestions'])delete payload[key];});let received;
+ t.mock.method(globalThis,'fetch',async(input,init)=>{const booking=mockBookingResponse(input,payload.contactEmail);if(booking)return booking;assert.equal(String(input),process.env.GOOGLE_SHEETS_WEBHOOK_URL);received=JSON.parse(init.body);return Response.json({ok:true,saved:true,id:'ONB-TEST',accessReady:false});});
+ const response=await requestApp();assert.equal(response.status,200);assert.deepEqual(received.toolsToConnect,['WhatsApp']);assert.equal(received.whatsappCostAcceptance,'');assert.equal(received.leadQuestionConfig,'[]');assert.equal(received.additionalLeadQuestions,'');
 });

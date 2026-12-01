@@ -51,6 +51,19 @@ test("missing credentials and provider errors are actionable and do not leak pro
   await assert.rejects(analyzeWebsite("example.com",{env:{}}),/conexión con OpenAI/);
   await assert.rejects(analyzeWebsite("example.com",{env:{OPENAI_API_KEY:"private-test-value"},read:async url=>({url,body:`<p>${"public content ".repeat(20)}</p>`}),call:async()=>new Response("private provider details",{status:429})}),error=>error.status===429 && !error.message.includes("private provider details"));
 });
+
+test('streaming analysis previews all six normalized plans before returning a complete validated result',async()=>{
+  const keyed=structuredClone(sample);keyed.stepPlans=Object.fromEntries(keyed.stepPlans.map(plan=>[String(plan.section),{summary:plan.summary,decisions:Object.fromEntries(plan.decisions.map(({field,...decision})=>[field,decision]))}]));
+  const events=[],output=JSON.stringify(keyed);let streaming=false;
+  const result=await analyzeWebsite('https://example.com',{env:{OPENAI_API_KEY:'test-secret',OPENAI_MODEL:'test'},onEvent:event=>events.push(event),read:async url=>({url,body:`<p>${'public content '.repeat(20)}</p>`}),call:async(_url,init)=>{
+    streaming=JSON.parse(init.body).stream;
+    const chunks=[];for(let i=0;i<output.length;i+=73)chunks.push({type:'response.output_text.delta',delta:output.slice(i,i+73)});
+    chunks.push({type:'response.completed',response:{usage:{input_tokens:10,output_tokens:20}}});
+    return new Response(chunks.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
+  }});
+  assert.equal(streaming,true);assert.deepEqual(events.filter(event=>event.type==='section').map(event=>event.section),[0,1,2,3,4,5]);
+  assert.equal(result.stepPlans.flatMap(plan=>plan.decisions).length,89);assert.ok(!JSON.stringify(events).includes('test-secret'));
+});
 test("a login-only page offers manual completion without invoking the provider", async () => {
   let called=false;
   await assert.rejects(analyzeWebsite("example.com",{env:{OPENAI_API_KEY:"test"},read:async url=>({url,body:'<h1>Sign in</h1><input type="password">'}),call:async()=>{called=true;throw new Error("must not call");}}),/requiere iniciar sesión/);
