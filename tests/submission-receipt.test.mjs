@@ -12,3 +12,8 @@ test('the receipt shows the appointment time verified by the server instead of a
  const receipt=submissionReceipt({ok:true,saved:{confirmed:true},booking:{startTime:'2026-12-01T09:00:00Z'}},{companyName:'Prueba',submittedAt:new Date().toISOString(),setupAppointmentStart:'2026-12-02T09:00:00Z'});
  assert.equal(receipt.bookingStart,'2026-12-01T09:00:00Z');assert.equal(readReceipt(JSON.stringify(receipt)).bookingStart,receipt.bookingStart);
 });
+
+test('an optional unconfirmed booking never revives a stale appointment in the receipt',()=>{
+ const receipt=submissionReceipt({ok:true,saved:{confirmed:true},booking:null},{companyName:'Pendiente',submittedAt:new Date().toISOString(),setupAppointmentStart:'2099-01-01T10:00:00Z'});
+ assert.equal(receipt.bookingStart,'');
+});

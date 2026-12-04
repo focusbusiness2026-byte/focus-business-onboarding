@@ -306,8 +306,8 @@ test("accepts optional informational fields but requires final authorizations", 
       onboarding: { companyName: "Demo", contactEmail: "persona@example.test", accuracy: true, terms: true, ghlPreparationAuthorization: true },
     }),
   }));
-  assert.equal(authorizedMinimal.status, 409);
-  assert.match((await authorizedMinimal.json()).error, /Reserva la llamada/);
+  assert.equal(authorizedMinimal.status, 502);
+  assert.doesNotMatch((await authorizedMinimal.json()).error, /Reserva la llamada/);
 
   const route = await readFile(new URL("../app/api/onboarding/route.ts", import.meta.url), "utf8");
   assert.match(route, /containsSecretLikeValue/);
@@ -339,8 +339,8 @@ test("accepts the complete six-step shape up to the disabled Sheets boundary", a
   const response = await requestApp(new Request("http://localhost/api/onboarding", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ onboarding: payload }),
   }));
-  assert.equal(response.status, 409);
-  assert.match((await response.json()).error, /Reserva la llamada/);
+  assert.equal(response.status, 502);
+  assert.doesNotMatch((await response.json()).error, /Reserva la llamada/);
 
   payload.sectors = ["Tecnología", "Salud", "Industria", "Educación"];
   const sectorLimitResponse = await requestApp(new Request("http://localhost/api/onboarding", {

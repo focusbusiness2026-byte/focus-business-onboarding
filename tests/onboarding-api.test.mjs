@@ -13,7 +13,7 @@ const payload = {
   ghlPreparationAuthorization: true,
 };
 
-async function requestApp() {
+async function requestApp(onboarding = payload) {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}-${Math.random()}`);
   const { default: worker } = await import(workerUrl.href);
@@ -21,12 +21,38 @@ async function requestApp() {
     new Request("http://localhost/api/onboarding", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ onboarding: payload }),
+      body: JSON.stringify({ onboarding }),
     }),
     { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
     { waitUntil() {}, passThroughOnException() {} },
   );
 }
+
+test('a partial company can be saved without a booking or completed business details',async t=>{
+ process.env.GOOGLE_SHEETS_WEBHOOK_URL='https://script.google.com/macros/s/test/exec';process.env.FOCUS_PORTAL_TOKEN='test-token';
+ const draft={companyName:'Ficha pendiente',contactEmail:'pending@example.test',accuracy:true,terms:true,ghlPreparationAuthorization:true};
+ let saved;
+ t.mock.method(globalThis,'fetch',async(input,init)=>{assert.equal(String(input),process.env.GOOGLE_SHEETS_WEBHOOK_URL);saved=JSON.parse(init.body);return Response.json({ok:true,saved:true,id:'ONB-PARTIAL',accessReady:false});});
+ const response=await requestApp(draft),result=await response.json();
+ assert.equal(response.status,200);assert.equal(result.saved.confirmed,true);assert.equal(result.booking,null);
+ assert.equal(saved.companyName,draft.companyName);assert.equal(saved.contactEmail,draft.contactEmail);
+ for(const field of ['website','sectors','minimumBudget','setupAppointmentId','setupAppointmentStart'])assert.ok(!saved[field],field);
+ assert.deepEqual(draft,{companyName:'Ficha pendiente',contactEmail:'pending@example.test',accuracy:true,terms:true,ghlPreparationAuthorization:true});
+});
+
+test('a stale or unavailable optional reservation cannot block saving or be claimed as confirmed',async t=>{
+ process.env.GOOGLE_SHEETS_WEBHOOK_URL='https://script.google.com/macros/s/test/exec';process.env.FOCUS_PORTAL_TOKEN='test-token';
+ let mode='cancelled',saved,providerReads=0;
+ t.mock.method(globalThis,'fetch',async(input,init)=>{
+  if(String(input).startsWith('https://services.leadconnectorhq.com/')){providerReads++;if(mode==='unavailable')throw new TypeError('private connection error');const response=await mockBookingResponse(input,payload.contactEmail);const value=await response.json();value.event.appointmentStatus='cancelled';return Response.json(value);}
+  assert.equal(String(input),process.env.GOOGLE_SHEETS_WEBHOOK_URL);saved=JSON.parse(init.body);return Response.json({ok:true,saved:true,id:'ONB-PARTIAL',accessReady:false});
+ });
+ for(mode of ['cancelled','unavailable']){
+  const response=await requestApp({...payload,setupAppointmentStart:'2099-01-01T10:00:00Z'}),result=await response.json();
+  assert.equal(response.status,200);assert.equal(result.booking,null);assert.ok(!saved.setupAppointmentId);assert.ok(!saved.setupAppointmentStart);assert.ok(!JSON.stringify(result).includes('private connection error'));
+ }
+ assert.equal(providerReads,2);
+});
 
 test("an ambiguous Apps Script reply does not claim a save, while a confirmed retry reports saved without an access link", async (t) => {
   process.env.GOOGLE_SHEETS_WEBHOOK_URL = "https://script.google.com/macros/s/test/exec";

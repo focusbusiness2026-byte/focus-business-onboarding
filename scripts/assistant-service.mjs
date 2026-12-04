@@ -59,7 +59,7 @@ export function createAssistantService({env=process.env,analyze=analyzeWebsite,h
       if(input.action==="pending_options")return send(200,await pending(input,dependencies));
       if(input.action)throw new ReviewError("La solicitud no es válida.");
       if(input.stream===true){
-        const response=progressResponse(async emit=>Array.isArray(input.links)?analyzeSourceLinks(input.links,{analyze:(website,{primary}={})=>analyze(website,{...dependencies,onEvent:primary?emit:undefined}),onEvent:emit}):analyze(input.website,{...dependencies,onEvent:emit}));
+        const response=progressResponse(async emit=>Array.isArray(input.links)?analyzeSourceLinks(input.links,{analyze:(website,{primary}={})=>analyze(website,{...dependencies,onEvent:primary?emit:undefined}),onEvent:emit}):analyze(input.website,{...dependencies,onEvent:emit}),{onError:code=>console.warn(`onboarding-preparation: ${code}`)});
         res.setHeader('Content-Type',response.headers.get('content-type'));res.flushHeaders();
         try{for await(const chunk of response.body){if(res.destroyed)break;res.write(chunk);}}finally{await response.completion;}res.end();return;
       }
@@ -71,7 +71,7 @@ export function createAssistantService({env=process.env,analyze=analyzeWebsite,h
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const server=createAssistantService();
-  server.requestTimeout=310000;server.headersTimeout=15000;
+  server.requestTimeout=370000;server.headersTimeout=15000;
   server.listen(Number(process.env.PORT||8140),process.env.HOST||"127.0.0.1");
   for(const signal of ["SIGTERM","SIGINT"])process.on(signal,()=>server.close(()=>process.exit(0)));
 }

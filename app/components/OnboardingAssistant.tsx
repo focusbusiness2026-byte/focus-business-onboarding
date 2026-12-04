@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import {readAssistantResponse} from '../../lib/assistant-progress.mjs';
+import {readAssistantResponse,PreparationError} from '../../lib/assistant-progress.mjs';
 import ContextHelp,{type HelpUpdate} from "./ContextHelp";
 import {configureOnboarding} from "../../lib/configure-onboarding.mjs";
 import {normalizeSourceLinks,maxSourceLinks,sourceEntryFeedback} from "../../lib/onboarding-sources.mjs";
@@ -55,7 +55,7 @@ export default function OnboardingAssistant({onApply,onManual,onWeb,onBusy,onHel
       }) as Values;
       if(requestController.signal.aborted)return;
       onApply(patch);setEnteredLinks(normalized);setMessage("Ya está. Revisa los datos de tu empresa.");
-    }catch(error){if(!requestController.signal.aborted){setCompleted([]);setPreviews({});setError(error instanceof Error&&/^(No pudimos|Añade|Revisa|Utiliza|Puedes añadir)/.test(error.message)?error.message:customerError());}}
+    }catch(error){if(!requestController.signal.aborted){setCompleted([]);setPreviews({});setError(error instanceof PreparationError||error instanceof Error&&/^(No pudimos|Añade|Revisa|Utiliza|Puedes añadir)/.test(error.message)?error.message:customerError());}}
     finally{if(controller.current===requestController){setPhase("idle");onBusy(false);}}
   }
   function applyHelp(updates:HelpUpdate[]){
@@ -97,13 +97,13 @@ export default function OnboardingAssistant({onApply,onManual,onWeb,onBusy,onHel
         <div className="setup-alternatives"><button type="button" className="assistant-link" onClick={()=>setEntryMode("choice")}>← Elegir otra forma de completar</button><button type="button" className="assistant-link" onClick={()=>setHelpOpen(value=>!value)}>¿Necesitas ayuda?</button></div>
       </>}
       {working&&<ol className="preparation-list" aria-label="Preparación de tu empresa">{sectionNames.map((name,index)=><li className={done.includes(index)?"is-complete":activeSection===index?"is-active":""} key={name} aria-current={activeSection===index?"step":undefined}><span className="stage-check" aria-hidden="true">{done.includes(index)?"✓":activeSection===index?"":"·"}</span><span>{name}{previews[index]?.length>0&&<ul className="preparation-answers">{previews[index].map((answer,i)=><li key={i}><span>{answer.label}</span><strong>{answer.value}</strong>{answer.suggested&&<small>Propuesta editable</small>}</li>)}</ul>}</span><small>{done.includes(index)?"Listo":activeSection===index?"Preparando…":""}</small></li>)}</ol>}
-      {error&&<p className="notice error" role="alert">{error}</p>}{!working&&reviewing&&message&&<p className="notice success" role="status">{message}</p>}
+      {error&&<><p className="notice error" role="alert">{error}</p><button type="button" className="secondary" onClick={chooseManual}>Continuar manualmente con mis datos</button></>}{!working&&reviewing&&message&&<p className="notice success" role="status">{message}</p>}
       {working&&<button className="assistant-link" type="button" onClick={chooseManual}>Prefiero completarlo yo</button>}
       {!working&&reviewing&&prepared&&<><button type="button" className="primary" onClick={onReview}>Revisar mis datos ↓</button><button type="button" className="assistant-link" onClick={chooseWeb}>Cambiar enlaces</button></>}
       {reviewing&&currentData.assistantPreparationNotice&&<p className="config-hint">{String(currentData.assistantPreparationNotice)}</p>}
     </section>
       {reviewing&&prepared&&reports.length>0&&<details className="source-reports"><summary>Enlaces utilizados</summary><ul>{reports.map(report=><li key={report.url}><a href={report.url} target="_blank" rel="noreferrer">{report.url}</a><span>{report.status==="used"||report.status==="covered"?"Información incorporada":report.status==="different_company"?"No incorporado: parece corresponder a otra empresa":"No pudimos leer este enlace. Usamos los demás."}</span></li>)}</ul></details>}
     {(manual||reviewing)&&!working&&<div className="inline-help-entry"><button type="button" className="assistant-link" onClick={()=>setHelpOpen(value=>!value)}>Tengo una duda</button><span>Tu avance se guarda en este navegador.</span></div>}
-    <ContextHelp inline open={helpOpen} scope="onboarding" onClose={()=>setHelpOpen(false)} getContext={()=>({page:"onboarding",journey:"Inicio automático con enlaces o manual sin web. Un paso visible cada vez; Continuar abre el siguiente y Anterior permite volver. Solo se ofrecen Google Meet, WhatsApp, Meta Ads y Google Ads. Al final se reserva una llamada de 15 minutos con Moisses Bossio antes de enviar. Los permisos se revisan en la llamada. Nunca confirmes una reserva, costes ni permisos por el cliente.",contextId:String(currentData.website||"draft"),company:currentData.companyName,values:currentData})} onApply={applyHelp}/>
+    <ContextHelp inline open={helpOpen} scope="onboarding" onClose={()=>setHelpOpen(false)} getContext={()=>({page:"onboarding",journey:"Inicio automático con enlaces o manual sin web. Un paso visible cada vez; Continuar abre el siguiente y Anterior permite volver. Solo se ofrecen Google Meet, WhatsApp, Meta Ads y Google Ads. Al final se puede reservar una llamada opcional de 15 minutos con Moisses Bossio. Se puede enviar sin agendar. Los permisos se revisan en la llamada. Nunca confirmes una reserva, costes ni permisos por el cliente.",contextId:String(currentData.website||"draft"),company:currentData.companyName,values:currentData})} onApply={applyHelp}/>
   </>;
 }

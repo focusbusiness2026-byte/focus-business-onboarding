@@ -162,8 +162,15 @@ export async function POST(request: Request) {
     Object.assign(payload,activeLeadFormPayload(payload),{whatsappCostAcceptance:''});
     const accountEmail = String(payload.contactEmail || payload.businessEmail || "").trim().toLowerCase();
     if (!accountEmail) throw new SubmissionValidationError("Añade un correo de contacto para recibir el enlace de acceso.");
-    const booking=await verifySetupBooking({appointmentId:String(payload.setupAppointmentId||""),email:accountEmail});
-    payload.setupAppointmentId=booking.appointmentId;payload.setupAppointmentStart=booking.startTime;
+    // Booking is optional. Only retain appointment details confirmed by the
+    // provider; an old reference or an unavailable calendar cannot block saving.
+    let booking=null;
+    if(payload.setupAppointmentId){
+      try{booking=await verifySetupBooking({appointmentId:String(payload.setupAppointmentId),email:accountEmail});}
+      catch{console.warn('onboarding-booking: optional reservation not confirmed');}
+    }
+    delete payload.setupAppointmentId;delete payload.setupAppointmentStart;
+    if(booking){payload.setupAppointmentId=booking.appointmentId;payload.setupAppointmentStart=booking.startTime;}
     const sheets = await saveToGoogleSheets(payload);
     const onboardingId = String(sheets.id || "");
     let accessLinkSent = false;
